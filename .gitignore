@@ -1,0 +1,113 @@
+# ──────────────────────────────
+# Python / Poetry
+# ──────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+ENV/
+env.bak/
+venv.bak/
+pip-log.txt
+pip-delete-this-directory.txt
+.tox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.log
+.pytest_cache/
+.coverage
+htmlcov/
+*.mo
+*.pot
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+develop-eggs/
+.installed.cfg
+lib/
+lib64/
+*.manifest
+*.spec
+
+# ──────────────────────────────
+# Poetry
+# ──────────────────────────────
+poetry.lock        # nếu bạn không muốn commit lock (khuyến khích commit thì xóa dòng này)
+.poetry/
+
+# ──────────────────────────────
+# IDE / Editor
+# ──────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ──────────────────────────────
+# Project cụ thể
+# ──────────────────────────────
+# Dataset & ảnh train (rất nặng)
+Angelfish-1/
+dataset/
+runs/
+data/
+*.zip
+*.rar
+*.7z
+*.tar.gz
+
+# Model nặng (chỉ commit file nhỏ, file lớn để .gitattributes hoặc HuggingFace)
+weights/*.pt
+weights/*.pth
+!weights/angelfish_yolov8n.pt        # cho phép commit model nhỏ để demo
+!weights/best.pt
+
+# Video & ảnh test lớn
+static/*.mp4
+static/*.avi
+static/*.mov
+static/*.mkv
+
+# Logs & temp
+logs/
+temp/
+output/
+*.tmp
+
+# Docker
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+
+# ESP32 code (nếu có)
+esp32/
+firmware/
+*.bin
+*.elf
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# MacOS
+.DS_Store
