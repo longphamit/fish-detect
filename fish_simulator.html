@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bể cá thần tiên - Đầu hướng đúng 100%</title>
+    <style>
+        body, html { margin:0; padding:0; overflow:hidden; height:100%; background:#000; }
+        #aquarium {
+            position: absolute; inset: 0;
+            background: linear-gradient(135deg, #0b3d59 0%, #0f7ab3 50%, #22a8e0 100%);
+            perspective: 1000px; overflow: hidden;
+        }
+        .light { position: absolute; width: 300px; height: 300px;
+            background: radial-gradient(circle, rgba(255,255,255,0.25) 0%, transparent 70%);
+            top: -100px; left: 50%; transform: translateX(-50%);
+            animation: wave 12s linear infinite; }
+        @keyframes wave { to { transform: translateX(-50%) rotate(360deg); } }
+
+        .sand { position: absolute; bottom: 0; left: 0; right: 0; height: 120px;
+            background: linear-gradient(transparent, #d9c2a3 40%); }
+        .sand::before { content: ''; position: absolute; bottom: 0; left: 0; width: 100%; height: 80px;
+            background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20"><circle cx="10" cy="10" r="8" fill="%23e4d5c1"/><circle cx="40" cy="12" r="10" fill="%23d9c2a3"/><circle cx="75" cy="8" r="9" fill="%23e0d0b8"/></svg>') repeat-x bottom;
+            background-size: 200px 40px; animation: sand 40s linear infinite; }
+        @keyframes sand { from { background-position: 0 0; } to { background-position: 1000px 0; } }
+
+        .plant { position: absolute; bottom: 80px; width: 80px; height: 300px;
+            background: linear-gradient(to top, transparent, #0a8050 60%);
+            border-radius: 40px 40px 0 0; opacity: 0.4; animation: sway 8s ease-in-out infinite; }
+        .plant:nth-child(1) { left: 10%; animation-delay: 0s; }
+        .plant:nth-child(2) { left: 25%; height: 250px; animation-delay: -2s; }
+        .plant:nth-child(3) { right: 15%; height: 280px; animation-delay: -5s; }
+        .plant:nth-child(4) { right: 30%; animation-delay: -3s; }
+        @keyframes sway { 0%,100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+
+        .particle { position: absolute; width: 4px; height: 4px;
+            background: rgba(255,255,255,0.4); border-radius: 50%;
+            animation: float 15s linear infinite; }
+        @keyframes float { 0% { transform: translateY(100vh); opacity: 0; }
+            10% { opacity: 0.6; } 90% { opacity: 0.1; } 100% { transform: translateY(-100px) translateX(100px); opacity: 0; } }
+
+        .fish {
+            position: absolute; width: 280px;
+            pointer-events: none; filter: drop-shadow(0 0 15px rgba(0,0,0,0.4));
+            transform: translate(-50%, -50%);
+            transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.4, 1);
+            animation: wiggle 1.8s ease-in-out infinite;
+        }
+        @keyframes wiggle { 0%,100% { transform: translate(-50%,-50%) rotate(-2deg); } 50% { transform: translate(-50%,-50%) rotate(2deg); } }
+    </style>
+</head>
+<body>
+
+<div id="aquarium">
+    <div class="light"></div>
+    <div class="sand"></div>
+    <div class="plant"></div><div class="plant"></div><div class="plant"></div><div class="plant"></div>
+
+    <img src="fish.png" class="fish" id="fish" alt="Cá thần tiên">
+</div>
+
+<script>
+    const fish = document.getElementById('fish');
+    let x = innerWidth / 2;
+    let y = innerHeight / 2;
+    let vx = 0, vy = 0;
+    let targetX = x, targetY = y;
+    const fishSize = 280;
+    const margin = 100;
+
+    function newTarget() {
+        targetX = margin + fishSize/2 + Math.random() * (innerWidth - fishSize - margin*2);
+        targetY = margin + fishSize/2 + Math.random() * (innerHeight - fishSize - margin*2);
+    }
+
+    function loop() {
+        let dx = targetX - x;
+        let dy = targetY - y;
+        let dist = Math.hypot(dx, dy);
+
+        if (dist < 80) {
+            setTimeout(newTarget, 1500 + Math.random() * 4000);
+            vx = vy = 0;
+        }
+
+        let speed = 0.9 + Math.random() * 0.8;
+        vx = (dx / dist) * speed || vx * 0.94;
+        vy = (dy / dist) * speed || vy * 0.94;
+
+        vx *= 0.96;
+        vy *= 0.96;
+
+        x += vx;
+        y += vy;
+
+        x = Math.max(fishSize/2 + margin, Math.min(innerWidth - fishSize/2 - margin, x));
+        y = Math.max(fishSize/2 + margin, Math.min(innerHeight - fishSize/2 - margin, y));
+
+        // DÒNG DUY NHẤT QUAN TRỌNG - ĐẦU CÁ HƯỚNG ĐÚNG (ảnh đầu hướng sang phải)
+        const angle = Math.atan2(vy, vx) * 180 / Math.PI;   // không -90, không +180
+        const flip = vx < 0 ? -1 : 1;                       // bơi trái thì lật ngang
+
+        fish.style.transform = `translate(-50%, -50%) scaleX(${flip}) rotate(${angle}deg)`;
+
+        fish.style.left = x + 'px';
+        fish.style.top  = y + 'px';
+
+        requestAnimationFrame(loop);
+    }
+
+    // Tạo hạt bụi
+    setInterval(() => {
+        const p = document.createElement('div');
+        p.className = 'particle';
+        p.style.left = Math.random() * 100 + '%';
+        p.style.animationDuration = 12 + Math.random() * 15 + 's';
+        document.getElementById('aquarium').appendChild(p);
+        setTimeout(() => p.remove(), 35000);
+    }, 600);
+
+    newTarget();
+    requestAnimationFrame(loop);
+</script>
+</body>
+</html>
