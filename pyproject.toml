@@ -8,6 +8,7 @@ readme = "README.md"
 homepage = "https://github.com/username/fish-detect"
 repository = "https://github.com/username/fish-detect"
 keywords = ["iot", "esp32-cam", "fastapi", "yolov8", "fish-tracking", "computer-vision"]
+package-mode = false
 
 [tool.poetry.dependencies]
 python = "^3.11"
@@ -25,8 +26,9 @@ black = "^24.8.0"
 mypy = "^1.11.0"
 
 [tool.poetry.scripts]
-dev = "uvicorn app.main:app --reload --host 0.0.0.0 --port 8000"
-start = "uvicorn app.main:app --host 0.0.0.0 --port 8000"
+# FIX: Change the script to point to a python function that handles the uvicorn execution
+dev = "app.main:run_dev"
+start = "app.main:run_start"
 
 [[tool.poetry.source]]
 name = "pytorch"
@@ -36,3 +38,6 @@ priority = "supplemental"
 [build-system]
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
+
+[[tool.poetry.packages]]
+include = "app"
