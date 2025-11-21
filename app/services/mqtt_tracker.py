@@ -4,226 +4,245 @@ import paho.mqtt.client as mqtt
 from ultralytics import YOLO
 import threading
 import time
-from datetime import datetime
 from queue import Queue
-
+from .centroid_tracker import CentroidTracker 
+import math 
+import json 
+import csv 
+from datetime import datetime 
 
 class AngelfishMQTTTracker:
     def __init__(self):
-        print("KHỞI ĐỘNG HỆ THỐNG DETECT CÁ THẦN TIÊN – DUY LONG UIT 2025")
+        print("SINGLE ANGELFISH TRACKING + CENTROID DISPLAY - DUY LONG UIT 2025")
 
-        # ✅ LOAD MODEL VỚI CẤU HÌNH SIÊU NHANH
+        # ... (Phần khởi tạo giữ nguyên) ...
         self.model = YOLO("weights/angelfish_yolov8n.pt")
+        self.model(np.zeros((320, 320, 3), np.uint8), verbose=False) 
+        print("Model ready!")
 
-        # Warm-up model (chạy 1 lần để compile)
-        print("Đang warm-up model...")
-        dummy = np.zeros((320, 320, 3), dtype=np.uint8)
-        self.model(dummy, conf=0.5, verbose=False)
-        print("Model loaded & warmed up!")
-
-        # Frame + trạng thái
         self.current_frame = None
-        self.display_frame = None  # Frame để hiển thị (có box)
-        self.last_time = time.time()
-        self.frame_count = 0
+        self.display_frame = None
         self.mqtt_connected = False
+        self.frame_queue = Queue(maxsize=2)
+        
+        # === VỊ TRÍ TƯƠNG ĐỐI VÀ TỌA ĐỘ ===
+        self.frame_center = (0, 0) 
+        self.fish_offset = (0, 0) 
+        
+        # === TRACKING + DISTANCE (Vẫn giữ biến để code chạy, nhưng không hiển thị) ===
+        self.tracker = CentroidTracker(max_disappeared=15)
+        self.main_fish_id = None
+        self.previous_centroid = None
+        self.total_distance_pixels = 0.0
+        self.start_time = time.time()
+        self.recording = True
+        self.record_duration = 600
+        self.cm_per_pixel = 0.08
+        
+        # === CẤU HÌNH CSV (Vẫn giữ để ghi đầy đủ dữ liệu) ===
+        self.csv_file_name = f"tracking_data_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        self.csv_header = ['timestamp_iso', 'centroid_x', 'centroid_y', 
+                           'offset_x', 'offset_y', 'total_distance_cm', 'tracking_id']
+        self._initialize_csv() 
 
-        # ✅ QUEUE NHẬN FRAME NHANH
-        self.frame_queue = Queue(maxsize=2)  # Chỉ 2 frame
-
-        # Stats
-        self.detect_time = 0
-        self.fish_count = 0
-
-        # Tạo client MQTT
-        self.client = mqtt.Client(client_id="FastAPI_DuyLong", clean_session=True)
-
-        # Cấu hình tối ưu
-        try:
-            self.client.max_inflight_messages_set(50)
-            self.client.max_queued_messages_set(0)
-        except AttributeError:
-            pass
-
-        # Callback
+        # MQTT
+        self.client = mqtt.Client()
+        self.client.username_pw_set("duylong", "DuyLong123456")
+        
         self.client.on_connect = self.on_connect
-        self.client.on_disconnect = self.on_disconnect
         self.client.on_message = self.on_message
+        self.client.connect("42.96.17.252", 1883, keepalive=60) 
 
-        # Kết nối
-        print("Đang kết nối MQTT broker 42.96.17.252:1883...")
-        try:
-            self.client.connect("42.96.17.252", 1883, keepalive=60)
-        except Exception as e:
-            print(f"Kết nối thất bại: {e}")
-
-        # ✅ DÙNG loop_start() THAY VÌ loop_forever() - QUAN TRỌNG!
         self.client.loop_start()
-        print("MQTT loop started!")
 
-        # ✅ THREAD DETECT RIÊNG - ƯU TIÊN CAO
-        detect_thread = threading.Thread(target=self.process_frames, daemon=True)
-        detect_thread.start()
-
+        threading.Thread(target=self.process_frames, daemon=True).start()
         time.sleep(2)
 
+    ## --- PHƯƠNG THỨC HỖ TRỢ CSV (Giữ nguyên) ---
+    def _initialize_csv(self):
+        """Tạo file CSV mới và ghi header."""
+        try:
+            with open(self.csv_file_name, 'w', newline='') as f:
+                writer = csv.writer(f)
+                writer.writerow(self.csv_header)
+            print(f"✅ CSV file created: {self.csv_file_name}")
+        except Exception as e:
+            print(f"❌ Error initializing CSV file: {e}")
+
+    def log_to_csv(self, data):
+        """Ghi một dòng dữ liệu vào file CSV."""
+        if not self.recording: 
+            return
+
+        row = [
+            data['timestamp_iso'],
+            data['centroid_x'],
+            data['centroid_y'],
+            data['offset_x'],
+            data['offset_y'],
+            data['total_distance_cm'],
+            data['tracking_id']
+        ]
+        try:
+            with open(self.csv_file_name, 'a', newline='') as f:
+                writer = csv.writer(f)
+                writer.writerow(row)
+        except Exception as e:
+            print(f"⚠️ Error writing to CSV: {e}") 
+
+    ## --- PHƯƠNG THỨC MQTT CALLBACKS (Giữ nguyên) ---
     def on_connect(self, client, userdata, flags, rc):
         if rc == 0:
             self.mqtt_connected = True
-            print("✅ MQTT KẾT NỐI THÀNH CÔNG!")
-            client.subscribe("fish/frame", qos=0)
+            print("MQTT CONNECTED!")
+            client.subscribe("fish/frame", qos=0) 
         else:
-            self.mqtt_connected = False
-            print(f"❌ MQTT THẤT BẠI! Mã: {rc}")
-
-    def on_disconnect(self, client, userdata, rc):
-        self.mqtt_connected = False
-        print("⚠️ MQTT NGẮT KẾT NỐI!")
+            print(f"MQTT failed: {rc}")
 
     def on_message(self, client, userdata, msg):
-        """✅ CHỈ DECODE - KHÔNG BAO GIỜ BLOCK"""
-        if msg.topic != "fish/frame":
-            return
-
-        # ✅ LOG NGAY ĐẦU - TRƯỚC KHI LÀM GÌ CẢ!
-        self.frame_count += 1
-
-        print(f"[{datetime.now().strftime('%H:%M:%S.%f')[:-3]}] "
-              f"📥 MQTT #{self.frame_count} | {len(msg.payload) / 1024:.1f}KB | START")
-
+        if msg.topic != "fish/frame": return
         try:
-            # Decode trong try-catch riêng
-            t1 = time.time()
-            nparr = np.frombuffer(msg.payload, np.uint8)
-            print(f"  → np.frombuffer: {(time.time() - t1) * 1000:.1f}ms")
-
-            t2 = time.time()
-            frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-            print(f"  → cv2.imdecode: {(time.time() - t2) * 1000:.1f}ms")
-
-            if frame is None:
-                print(f"  ⚠️ DECODE FAILED!")
-                return
-
-            print(f"  → Frame shape: {frame.shape}")
-
-            # Cập nhật frame gốc
-            self.current_frame = frame
-
-            # Đẩy vào queue NON-BLOCKING
-            try:
-                self.frame_queue.put_nowait(frame)
-                print(f"  ✅ Put to queue OK")
-            except:
-                # Queue đầy - bỏ frame cũ
-                try:
-                    self.frame_queue.get_nowait()
+            frame = cv2.imdecode(np.frombuffer(msg.payload, np.uint8), cv2.IMREAD_COLOR)
+            if frame is not None:
+                self.current_frame = frame
+                try: 
                     self.frame_queue.put_nowait(frame)
-                    print(f"  ⚠️ Queue full, replaced old frame")
-                except:
-                    print(f"  ❌ Queue error!")
+                except: 
+                    try: 
+                        self.frame_queue.get_nowait()
+                    except: 
+                        pass
+                    self.frame_queue.put_nowait(frame)
+        except: 
+            pass
 
-            print(f"  → TOTAL: {(time.time() - t1) * 1000:.1f}ms | DONE\n")
-
-        except Exception as e:
-            import traceback
-            print(f"❌ EXCEPTION in on_message:")
-            print(traceback.format_exc())
-            print()
-
+    ## --- LUỒNG XỬ LÝ KHUNG HÌNH CHÍNH (TRACKING) ---
     def process_frames(self):
-        """✅ XỬ LÝ DETECT - TỐI ƯU CỰC MẠNH"""
-        print("🚀 Thread detect đã khởi động!")
-        detect_count = 0
-
+        print("Tracking + Centroid Display Thread STARTED")
         while True:
             try:
                 frame = self.frame_queue.get(timeout=0.5)
-                detect_count += 1
-
-                # ✅ CHỈ DETECT MỖI 5 FRAME (tăng từ 2 lên 5)
-                if detect_count % 5 != 0:
-                    continue
-
-                start = time.time()
-
-                # ✅ RESIZE NHỎ LẠI TRƯỚC KHI DETECT - QUAN TRỌNG!
                 h, w = frame.shape[:2]
+                
+                # 1. TÍNH TOÁN TÂM KHUNG HÌNH 
+                center_x_frame = w // 2
+                center_y_frame = h // 2
+                self.frame_center = (center_x_frame, center_y_frame)
+                
+                # Perform YOLO detection
+                results = self.model(frame, conf=0.6, imgsz=320, verbose=False)[0]
+                boxes = [tuple(map(int, box.xyxy[0].tolist())) for box in results.boxes]
 
-                # Nếu ảnh > 640px thì resize xuống
-                if w > 640:
-                    scale = 640 / w
-                    small = cv2.resize(frame, (640, int(h * scale)))
+                # Update tracker
+                tracked_objects = self.tracker.update(boxes)
+
+                annotated = frame.copy()
+                main_centroid = None
+                main_box = None
+                
+                # 2. XÁC ĐỊNH VÀ TÍNH TOÁN DỮ LIỆU CÁ CHÍNH
+                if tracked_objects:
+                    main_id = max(tracked_objects.items(), key=lambda x: x[0])[0] 
+                    main_centroid = tracked_objects[main_id]
+                    
+                    for (x1,y1,x2,y2) in boxes:
+                        cx = (x1+x2)//2
+                        cy = (y1+y2)//2
+                        if abs(cx - main_centroid[0]) < 30 and abs(cy - main_centroid[1]) < 30:
+                            main_box = (x1,y1,x2,y2)
+                            break
+                    
+                    # Tính khoảng cách (Cần thiết cho self.previous_centroid)
+                    cx_fish, cy_fish = main_centroid
+                    if self.previous_centroid:
+                        dx_dist = cx_fish - self.previous_centroid[0]
+                        dy_dist = cy_fish - self.previous_centroid[1]
+                        self.total_distance_pixels += math.hypot(dx_dist, dy_dist)
+                    
+                    self.previous_centroid = main_centroid
+                    
+                    # Tính Offset (Cần thiết cho CSV/MQTT)
+                    offset_x = cx_fish - center_x_frame
+                    offset_y = cy_fish - center_y_frame
+                    self.fish_offset = (offset_x, offset_y)
+                    distance_cm = self.total_distance_pixels * self.cm_per_pixel
+                    
+                    # 3. CHUẨN BỊ VÀ GHI DỮ LIỆU (Vẫn ghi đầy đủ dữ liệu cho phân tích)
+                    data = {
+                        "timestamp_iso": datetime.now().isoformat(),
+                        "centroid_x": cx_fish,
+                        "centroid_y": cy_fish,
+                        "offset_x": offset_x,
+                        "offset_y": offset_y,
+                        "total_distance_cm": distance_cm,
+                        "tracking_id": main_id
+                    }
+                    
+                    self.log_to_csv(data) 
+                    self.client.publish("fish/coordinates", json.dumps(data), qos=0)
+                    
                 else:
-                    small = frame
-                    scale = 1.0
+                    self.previous_centroid = None
+                    self.fish_offset = (0, 0)
+                    cx_fish, cy_fish, main_id = None, None, None # Reset cho hiển thị
 
-                # ✅ DETECT VỚI IMG SIZE NHỎ
-                results = self.model(
-                    small,
-                    conf=0.6,  # Tăng threshold (0.5 → 0.6)
-                    iou=0.5,  # NMS threshold
-                    imgsz=320,  # ✅ QUAN TRỌNG: Resize về 320x320 để detect
-                    verbose=False,
-                    half=False  # Tắt FP16 nếu không có GPU
-                )[0]
+                # 4. VẼ LÊN FRAME (Visualization)
+                
+                # Vẽ Tâm Frame
+                cv2.circle(annotated, self.frame_center, 10, (0, 0, 255), 2)
+                cv2.putText(annotated, f"Center: {self.frame_center}", (10, h - 20), 
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+                
+                if main_box:
+                    x1,y1,x2,y2 = main_box
+                    cv2.rectangle(annotated, (x1,y1), (x2,y2), (0,255,255), 3)
+                    
+                    # Vẽ Centroid
+                    cv2.circle(annotated, main_centroid, 8, (0,0,255), -1)
+                    
+                    # Đường nối tâm frame và tâm cá
+                    cv2.line(annotated, self.frame_center, main_centroid, (255, 0, 0), 2) 
+                    
+                    # HIỂN THỊ TỌA ĐỘ VÀ ID
+                    # Hiển thị ID ngay trên bounding box
+                    cv2.putText(annotated, f"ID: {main_id}", (x1, y1-10), 
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,255), 2)
+                    
+                    # Hiển thị tọa độ (Cx, Cy) ở góc trên bên trái
+                    cv2.putText(annotated, f"Centroid (X, Y): ({cx_fish}, {cy_fish})", (10, 50),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0,255,0), 2)
 
-                self.detect_time = (time.time() - start) * 1000
+                # 5. KẾT THÚC GHI (Giữ nguyên)
+                elapsed = time.time() - self.start_time
+                if elapsed >= self.record_duration and self.recording:
+                    self.recording = False
+                    print("\n" + "="*65)
+                    print("10 MINUTES DONE! Data saved.")
+                    print(f"Data saved to: {self.csv_file_name}")
+                    print("="*65 + "\n")
 
-                # Scale lại tọa độ box về kích thước gốc
-                detected_frame = frame.copy()
-                boxes = results.boxes
-                self.fish_count = len(boxes)
-
-                for box in boxes:
-                    x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
-
-                    # Scale về kích thước gốc
-                    x1, y1, x2, y2 = int(x1 / scale), int(y1 / scale), int(x2 / scale), int(y2 / scale)
-                    conf = box.conf.item()
-
-                    # Vẽ box
-                    cv2.rectangle(detected_frame, (x1, y1), (x2, y2), (0, 255, 0), 3)
-                    cv2.putText(detected_frame, f"{conf:.2f}", (x1, y1 - 10),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
-
-                # Info text
-                cv2.putText(detected_frame, f"Fish: {self.fish_count} | {self.detect_time:.0f}ms",
-                            (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 0), 2)
-
-                # Cập nhật frame có box
-                self.display_frame = detected_frame
-
-                if detect_count % 5 == 0:
-                    print(f"🐟 Detect #{detect_count // 5} | {self.fish_count} fish | {self.detect_time:.0f}ms")
+                self.display_frame = annotated
 
             except Exception as e:
                 time.sleep(0.01)
 
+    ## --- PHƯƠNG THỨC GENERATOR (Giữ nguyên) ---
     def generate_frames(self):
-        """✅ HIỂN THỊ FRAME - ƯU TIÊN FRAME CÓ BOX"""
         while True:
-            # Ưu tiên hiển thị frame đã detect, nếu không có thì dùng frame gốc
+            frame = None
             if self.display_frame is not None:
-                frame_to_show = self.display_frame
+                frame = self.display_frame
             elif self.current_frame is not None:
-                frame_to_show = self.current_frame
-            else:
-                frame_to_show = np.zeros((480, 640, 3), np.uint8)
-                cv2.putText(frame_to_show, "WAITING ESP32-CAM...", (80, 240),
-                            cv2.FONT_HERSHEY_SIMPLEX, 1.3, (0, 255, 255), 3)
+                frame = self.current_frame
+                
+            if frame is None:
+                frame = np.zeros((480,640,3), np.uint8)
+                cv2.putText(frame, "WAITING...", (100,240), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0,255,255), 4)
 
-            # Resize để hiển thị
-            display = cv2.resize(frame_to_show, (640, 480))
+            status = "MQTT OK" if self.mqtt_connected else "MQTT LOST"
+            color = (0,255,0) if self.mqtt_connected else (0,0,255)
+            cv2.putText(frame, status, (10,460), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 3)
 
-            # Status
-            status = "MQTT: OK" if self.mqtt_connected else "MQTT: LOST"
-            color = (0, 255, 0) if self.mqtt_connected else (0, 0, 255)
-            cv2.putText(display, status, (10, 470), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
-
-            # Encode
-            ret, buf = cv2.imencode('.jpg', display, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
-            if ret:
-                yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + buf.tobytes() + b'\r\n')
-
-            time.sleep(0.02)  # ~50 FPS display
+            ret, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+            yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + buf.tobytes() + b'\r\n')
+            time.sleep(0.02)
